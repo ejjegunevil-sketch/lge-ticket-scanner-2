@@ -1,0 +1,209 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LGE Ticket Verification</title>
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    body {
+      margin: 0;
+      padding: 20px;
+      background: #101820;
+      color: white;
+      font-family: Arial, sans-serif;
+      text-align: center;
+    }
+
+    .container {
+      max-width: 500px;
+      margin: auto;
+    }
+
+    h1 { color: #f3c74f; }
+
+    select, button {
+      width: 100%;
+      padding: 15px;
+      margin: 10px 0;
+      border: 0;
+      border-radius: 8px;
+      font-size: 16px;
+    }
+
+    button {
+      background: #f3c74f;
+      color: #101820;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    #reader {
+      width: 100%;
+      margin-top: 15px;
+    }
+
+    #result {
+      display: none;
+      padding: 20px;
+      margin-top: 20px;
+      border-radius: 10px;
+      font-size: 20px;
+      font-weight: bold;
+      white-space: pre-wrap;
+    }
+
+    .valid { background: #146c43; }
+    .used, .invalid, .error { background: #a52a2a; }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <h1>LEGIT GEN-Z EXPERIENCE</h1>
+    <h2>Ticket Verification</h2>
+    <p>Choose a camera and scan the guest's ticket QR code.</p>
+
+    <select id="cameraSelect">
+      <option value="">Choose camera</option>
+    </select>
+
+    <button onclick="startScanner()">START SCANNING</button>
+    <button onclick="stopScanner()">STOP CAMERA</button>
+
+    <div id="reader"></div>
+    <div id="result"></div>
+  </div>
+
+  <script>
+    // We will insert your Apps Script Web App URL here later.
+    const VERIFY_URL = "PASTE_YOUR_APPS_SCRIPT_WEB_APP_URL_HERE";
+
+    let scanner = null;
+    let checking = false;
+
+    const resultBox = document.getElementById("result");
+    const cameraSelect = document.getElementById("cameraSelect");
+
+    function showResult(status, message) {
+      resultBox.style.display = "block";
+      resultBox.className = status.toLowerCase();
+      resultBox.textContent = message;
+    }
+
+    async function startScanner() {
+      try {
+        if (typeof Html5Qrcode === "undefined") {
+          showResult("ERROR", "Scanner library did not load. Check your internet connection.");
+          return;
+        }
+
+        if (!scanner) {
+          scanner = new Html5Qrcode("reader");
+        }
+
+        let cameraId = cameraSelect.value;
+
+        if (!cameraId) {
+          const cameras = await Html5Qrcode.getCameras();
+
+          if (!cameras || cameras.length === 0) {
+            showResult("ERROR", "No camera found. Check your phone's camera permissions.");
+            return;
+          }
+
+          cameraSelect.innerHTML = "";
+
+          cameras.forEach((camera, index) => {
+            const option = document.createElement("option");
+            option.value = camera.id;
+            option.textContent = camera.label || "Camera " + (index + 1);
+            cameraSelect.appendChild(option);
+          });
+
+          const rearCamera = cameras.find(camera =>
+            /back|rear|environment/i.test(camera.label || "")
+          );
+
+          cameraId = rearCamera ? rearCamera.id : cameras[cameras.length - 1].id;
+          cameraSelect.value = cameraId;
+        }
+
+        checking = false;
+        resultBox.style.display = "none";
+
+        await scanner.start(
+          cameraId,
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+          onScanSuccess
+        );
+
+      } catch (error) {
+        showResult("ERROR", "Camera could not start: " + error);
+      }
+    }
+
+    async function stopScanner() {
+      if (scanner && scanner.isScanning) {
+        await scanner.stop();
+      }
+    }
+
+    function onScanSuccess(decodedText) {
+      if (checking) return;
+      checking = true;
+
+      stopScanner();
+      showResult("ERROR", "CHECKING TICKET...");
+
+      verifyTicket(decodedText);
+    }
+
+    function verifyTicket(payload) {
+      if (VERIFY_URL.indexOf("https://") !== 0) {
+        showResult("ERROR", "The verification website has not been connected yet.");
+        checking = false;
+        return;
+      }
+
+      const script = document.createElement("script");
+      const timeout = setTimeout(() => {
+        script.remove();
+        showResult("ERROR", "Verification timed out. Check your internet connection.");
+        checking = false;
+      }, 15000);
+
+      window.lgeVerificationCallback = function(data) {
+        clearTimeout(timeout);
+        script.remove();
+
+        let message = data.message || data.status;
+
+        if (data.ticketId) {
+          message += "\nTicket: " + data.ticketId;
+        }
+
+        showResult(data.status || "ERROR", message);
+        checking = false;
+      };
+
+      script.onerror = function() {
+        clearTimeout(timeout);
+        script.remove();
+        showResult("ERROR", "Could not contact the ticket verification service.");
+        checking = false;
+      };
+
+      script.src =
+        VERIFY_URL +
+        "?action=verify&payload=" + encodeURIComponent(payload) +
+        "&callback=lgeVerificationCallback";
+
+      document.body.appendChild(script);
+    }
+  </script>
+</body>
+</html>
